@@ -81,7 +81,7 @@ func TestSendCheckAndStatus(t *testing.T) {
 				TraceID: "tr_ok",
 			})
 
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/verify/tok%2Fspecial":
+		case r.Method == http.MethodGet && r.URL.EscapedPath() == "/api/v1/verify/tok%2Fspecial":
 			_ = json.NewEncoder(w).Encode(verifyme.VerificationStatus{
 				Status:    verifyme.StatusVerified,
 				Target:    "+85512345678",
