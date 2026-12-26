@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,5 +111,102 @@ func TestVerifyHTTPRequest(t *testing.T) {
 	}
 	if !bytes.Equal(got, body) {
 		t.Fatalf("body mismatch: got %q, want %q", got, body)
+	}
+}
+
+const webhookSecret = "whsec_test"
+
+func signedRequest(body []byte, at time.Time) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "/webhooks/verifyme", bytes.NewReader(body))
+	req.Header.Set(verifyme.WebhookSignatureHeader, verifyme.SignWebhook(webhookSecret, at, body))
+	return req
+}
+
+// A fixed vector, computed independently with openssl, so a change to the signing
+// scheme cannot pass by agreeing with itself.
+func TestSignWebhookKnownVector(t *testing.T) {
+	got := verifyme.SignWebhook("whsec_test", time.Unix(1790000000, 0), []byte(`{"event":"verification.succeeded"}`))
+	want := "t=1790000000,v1=e17688ba78d3049a2e9857e72d2cee58ddd5076af62d9188273f76ec1cb6e460"
+	if got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestVerifyWebhookSignatureHeader(t *testing.T) {
+	now := time.Unix(1790000000, 0)
+	payload := []byte(`{}`)
+	valid := verifyme.SignWebhook(webhookSecret, now, payload)
+	mac := valid[len("t=1790000000,"):]
+	zeros := "v1=" + strings.Repeat("0", 64)
+
+	for name, tt := range map[string]struct {
+		header string
+		want   bool
+	}{
+		"valid":                    {valid, true},
+		"spaces around parts":      {"t=1790000000 , " + mac, true},
+		"unknown scheme ignored":   {valid + ",v0=abc", true},
+		"any of several v1":        {"t=1790000000," + zeros + "," + mac, true},
+		"no matching v1":           {"t=1790000000," + zeros, false},
+		"empty":                    {"", false},
+		"no timestamp":             {mac, false},
+		"no signature":             {"t=1790000000", false},
+		"timestamp not a number":   {"t=soon," + mac, false},
+		"negative timestamp":       {"t=-1," + mac, false},
+		"timestamp overflow":       {"t=99999999999999999999," + mac, false},
+		"timestamp was not signed": {"t=1790000001," + mac, false},
+		"not hex":                  {"t=1790000000,v1=" + strings.Repeat("z", 64), false},
+		"truncated":                {valid[:len(valid)-2], false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := verifyme.VerifyWebhook(verifyme.VerifyWebhookInput{
+				Payload: payload, Signature: tt.header, Secret: webhookSecret, Now: now,
+			})
+			if got != tt.want {
+				t.Errorf("VerifyWebhook(%q) = %v, want %v", tt.header, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestVerifyWebhookRejectsFutureTimestamp(t *testing.T) {
+	now := time.Unix(1790000000, 0)
+	if verifyme.VerifyWebhook(verifyme.VerifyWebhookInput{
+		Signature: verifyme.SignWebhook(webhookSecret, now.Add(301*time.Second), nil), Secret: webhookSecret, Now: now,
+	}) {
+		t.Fatal("accepted a signature dated beyond the tolerance")
+	}
+}
+
+func TestVerifyWebhookRejectsEmptySecret(t *testing.T) {
+	now := time.Unix(1790000000, 0)
+	if verifyme.VerifyWebhook(verifyme.VerifyWebhookInput{Signature: verifyme.SignWebhook("", now, nil), Now: now}) {
+		t.Fatal("accepted a signature made with an empty secret")
+	}
+}
+
+func TestVerifyHTTPRequestRejects(t *testing.T) {
+	now := time.Unix(1790000000, 0)
+	body := []byte(`{"event":"verification.succeeded"}`)
+
+	unsigned := signedRequest(body, now)
+	unsigned.Header.Del(verifyme.WebhookSignatureHeader)
+
+	for name, tt := range map[string]struct {
+		req  *http.Request
+		cfg  verifyme.HTTPWebhookConfig
+		want error
+	}{
+		"nil request":    {nil, verifyme.HTTPWebhookConfig{Now: now}, verifyme.ErrInvalidInput},
+		"unsigned":       {unsigned, verifyme.HTTPWebhookConfig{Now: now}, verifyme.ErrInvalidSignature},
+		"expired":        {signedRequest(body, now), verifyme.HTTPWebhookConfig{Now: now.Add(time.Hour)}, verifyme.ErrInvalidSignature},
+		"body too large": {signedRequest(body, now), verifyme.HTTPWebhookConfig{Now: now, MaxBodyBytes: int64(len(body)) - 1}, verifyme.ErrInvalidPayload},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := verifyme.VerifyHTTPRequest(tt.req, webhookSecret, &tt.cfg)
+			if raw != nil || !errors.Is(err, tt.want) {
+				t.Fatalf("got %q, %v; want %v", raw, err, tt.want)
+			}
+		})
 	}
 }

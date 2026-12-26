@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -105,7 +106,24 @@ func newTransport(cfg Config) (*transport, error) {
 	}, nil
 }
 
+// doJSON sends reqBody as JSON and decodes a 2xx JSON response into out.
 func (t *transport) doJSON(ctx context.Context, method, path string, reqBody any, out any) error {
+	status, rawBody, err := t.do(ctx, method, path, "application/json", reqBody)
+	if err != nil {
+		return err
+	}
+	if out != nil && len(rawBody) > 0 {
+		if err := json.Unmarshal(rawBody, out); err != nil {
+			apiErr := newClientError(fmt.Sprintf("decode JSON response: %v", err), err)
+			apiErr.Status = status
+			return apiErr
+		}
+	}
+	return nil
+}
+
+// do sends one request and returns the status and raw body of a 2xx response.
+func (t *transport) do(ctx context.Context, method, path, accept string, reqBody any) (int, []byte, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -123,7 +141,7 @@ func (t *transport) doJSON(ctx context.Context, method, path string, reqBody any
 	if hasBody {
 		encoded, err := json.Marshal(reqBody)
 		if err != nil {
-			return newClientError(fmt.Sprintf("marshal request body: %v", err), err)
+			return 0, nil, newClientError(fmt.Sprintf("marshal request body: %v", err), err)
 		}
 		bodyReader = bytes.NewReader(encoded)
 		contentLen = int64(len(encoded))
@@ -131,47 +149,49 @@ func (t *transport) doJSON(ctx context.Context, method, path string, reqBody any
 
 	req, err := http.NewRequestWithContext(reqCtx, method, t.baseURL+path, bodyReader)
 	if err != nil {
-		return newClientError(fmt.Sprintf("build HTTP request: %v", err), err)
+		return 0, nil, newClientError(fmt.Sprintf("build HTTP request: %v", err), err)
 	}
 	if hasBody {
 		req.ContentLength = contentLen
 		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 	req.Header.Set("x-api-key", t.apiKey)
 	req.Header.Set("User-Agent", t.userAgent)
 
 	resp, err := t.doer.Do(req)
 	if err != nil {
-		return newClientError(fmt.Sprintf("request failed: %v", err), err)
+		return 0, nil, newClientError(fmt.Sprintf("request failed: %v", err), err)
 	}
 	defer func() {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
 	}()
 
-	limited := io.LimitReader(resp.Body, t.maxResponseBytes+1)
-	rawBody, err := io.ReadAll(limited)
+	rawBody, tooLarge, err := readLimited(resp.Body, t.maxResponseBytes)
 	if err != nil {
-		return newClientError(fmt.Sprintf("read response body: %v", err), err)
+		return 0, nil, newClientError(fmt.Sprintf("read response body: %v", err), err)
 	}
-	if int64(len(rawBody)) > t.maxResponseBytes {
-		return newClientError(
-			fmt.Sprintf("response body exceeded limit of %d bytes", t.maxResponseBytes),
-			nil,
-		)
+	if tooLarge {
+		apiErr := newClientError(fmt.Sprintf("response body exceeded limit of %d bytes", t.maxResponseBytes), nil)
+		apiErr.Status = resp.StatusCode
+		return 0, nil, apiErr
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return parseAPIError(resp.StatusCode, resp.Header, rawBody)
+		return 0, nil, parseAPIError(resp.StatusCode, resp.Header, rawBody)
 	}
+	return resp.StatusCode, rawBody, nil
+}
 
-	if out != nil && len(rawBody) > 0 {
-		if err := json.Unmarshal(rawBody, out); err != nil {
-			return newClientError(fmt.Sprintf("decode JSON response: %v", err), err)
-		}
+// readLimited reads r up to limit bytes and reports whether more were available.
+func readLimited(r io.Reader, limit int64) (body []byte, tooLarge bool, err error) {
+	readCap := limit
+	if readCap < math.MaxInt64 {
+		readCap++ // one extra byte tells "exactly at the limit" from "over it"
 	}
-	return nil
+	body, err = io.ReadAll(io.LimitReader(r, readCap))
+	return body, int64(len(body)) > limit, err
 }
 
 func normalizeBaseURL(raw string) (string, *url.URL, error) {

@@ -2,15 +2,21 @@ package verifyme
 
 import "encoding/json"
 
-// Provider identifies a verification delivery channel.
+// Provider identifies a verification delivery channel, or one configured profile on it
+// when written as "channel:profile-slug" (e.g. Provider("sms:twilio-primary")).
 type Provider string
 
 const (
-	ProviderSMS       Provider = "sms"
-	ProviderEmail     Provider = "email"
-	ProviderTelegram  Provider = "telegram"
-	ProviderWhatsApp  Provider = "whatsapp"
-	ProviderVoice     Provider = "voice"
+	ProviderSMS      Provider = "sms"
+	ProviderEmail    Provider = "email"
+	ProviderTelegram Provider = "telegram"
+	ProviderWhatsApp Provider = "whatsapp"
+	ProviderVoice    Provider = "voice"
+
+	// ProviderAuto picks the channel from the target.
+	ProviderAuto Provider = "auto"
+
+	// ProviderVerifyBot works with legacy API keys only; business keys use ProviderTelegram.
 	ProviderVerifyBot Provider = "verifybot"
 )
 
@@ -68,25 +74,27 @@ type ClientInfo struct {
 
 // SendInput configures POST /api/v1/verify.
 type SendInput struct {
-	// Target is the destination phone number (E.164), email address, or handle. Required.
+	// Target is the destination phone number (E.164), email address, or Telegram chat ID. Required.
 	Target string `json:"target"`
 
 	// Provider selects the delivery channel (e.g. ProviderSMS, ProviderEmail).
 	Provider Provider `json:"provider,omitempty"`
 
-	// Timeout sets challenge expiration in seconds (10–300).
+	// Timeout sets challenge expiration in seconds (10–300, default 60).
 	Timeout int `json:"timeout,omitempty"`
 
-	// Length sets OTP code length (4–8).
+	// Length sets OTP code length (4–8, default 4).
 	Length int `json:"length,omitempty"`
 
 	// Template overrides the message template using the {{code}} placeholder.
 	Template string `json:"template,omitempty"`
 
-	// TemplateID selects a preconfigured Verifyme template by ID.
+	// TemplateID selects a saved Verifyme template by ID or slug.
 	TemplateID string `json:"template_id,omitempty"`
 
-	// Callback sets an optional webhook URL for delivery/status updates.
+	// Callback is accepted by the API but never called.
+	//
+	// Deprecated: use a widget session's CallbackURL, or poll Client.Status.
 	Callback string `json:"callback,omitempty"`
 
 	// Locale sets the preferred language/locale code.
@@ -180,10 +188,19 @@ type RedeemedWidgetSession struct {
 type GenerateTotpInput struct {
 	Issuer      string `json:"issuer"`
 	AccountName string `json:"account_name"`
-	Secret      string `json:"secret,omitempty"`
-	SecretSize  int    `json:"secret_size,omitempty"`
-	Period      int    `json:"period,omitempty"`
-	Digits      int    `json:"digits,omitempty"`
+
+	// Secret optionally supplies the raw key, which the API Base32-encodes into
+	// GeneratedTotp.Secret. Leave it empty to have one generated.
+	Secret     string `json:"secret,omitempty"`
+	SecretSize int    `json:"secret_size,omitempty"`
+
+	// Period is the code lifetime in seconds. Defaults to 30, the only period
+	// OTPService.Verify accepts.
+	Period int `json:"period,omitempty"`
+
+	// Digits is the code length (6 or 8). Defaults to 6, the only length
+	// OTPService.Verify accepts.
+	Digits int `json:"digits,omitempty"`
 }
 
 // GeneratedTotp is returned by POST /api/v1/otp/generate.
@@ -205,8 +222,11 @@ type VerifiedTotp struct {
 
 // CreateBotAuthInput configures POST /api/v1/verify/botauth.
 type CreateBotAuthInput struct {
-	Target string      `json:"target"`
-	Type   BotAuthType `json:"type,omitempty"`
+	// Target is the phone number signing in. Required.
+	Target string `json:"target"`
+
+	// Type defaults to BotAuthTypeTelegramBot.
+	Type BotAuthType `json:"type,omitempty"`
 }
 
 // BotAuthCreated is returned by POST /api/v1/verify/botauth.
@@ -221,7 +241,8 @@ type BotAuthCreated struct {
 type BotAuthState struct {
 	Target string             `json:"target"`
 	Status BotAuthStatusValue `json:"status"`
-	Data   json.RawMessage    `json:"data,omitempty"`
+	// Data holds the user's details once Status is verified, and is nil until then.
+	Data json.RawMessage `json:"data,omitempty"`
 }
 
 // EventVerificationSucceeded is the canonical webhook event name for completed widget verifications.

@@ -5,8 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -97,7 +97,7 @@ func ParseWebhook[T any](input VerifyWebhookInput) (*T, error) {
 	}
 	var out T
 	if err := json.Unmarshal(input.Payload, &out); err != nil {
-		return nil, newClientError("webhook payload is not valid JSON", ErrInvalidPayload)
+		return nil, newClientError(fmt.Sprintf("decode webhook payload: %v", err), errors.Join(ErrInvalidPayload, err))
 	}
 	return &out, nil
 }
@@ -137,11 +137,11 @@ func VerifyHTTPRequest(r *http.Request, secret string, cfg *HTTPWebhookConfig) (
 		now = cfg.Now
 	}
 
-	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
+	raw, tooLarge, err := readLimited(r.Body, maxBytes)
 	if err != nil {
 		return nil, newClientError(fmt.Sprintf("read webhook body: %v", err), err)
 	}
-	if int64(len(raw)) > maxBytes {
+	if tooLarge {
 		return nil, newClientError(fmt.Sprintf("webhook body exceeded limit of %d bytes", maxBytes), ErrInvalidPayload)
 	}
 

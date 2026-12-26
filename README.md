@@ -11,7 +11,7 @@ Built for **Go 1.27** with **zero external runtime dependencies** — relying ex
   - Verification: `Send`, `Check` (with HTTP 400 non-throwing `CheckResult{Success: false}` semantics), `Status`
   - Hosted Widget: `Widget.CreateSession`, `Widget.Redeem`
   - TOTP: `OTP.Generate`, `OTP.Verify`
-  - BotAuth: `BotAuth.Create`, `BotAuth.State`
+  - BotAuth: `BotAuth.Create`, `BotAuth.State`, `BotAuth.QRCode`
   - Webhooks: `SignWebhook`, `VerifyWebhook`, `ParseWebhook[T]`, `ParseWidgetCallbackEvent`, and `VerifyHTTPRequest`
 - **Hardened Security**:
   - Enforces TLS 1.2+ on the default transport.
@@ -23,7 +23,7 @@ Built for **Go 1.27** with **zero external runtime dependencies** — relying ex
   - Thread-safe, immutable `Client` safe to share across goroutines.
   - Pre-tuned `http.Transport` with HTTP/2, connection pooling (`MaxIdleConns: 100`, `MaxIdleConnsPerHost: 32`), and proper body draining for socket reuse.
 - **Structured RFC 9457 Errors**:
-  - `*verifyme.Error` exposes `Status`, `Message`, `TraceID` (with `x-request-id` fallback), `RetryAfter`, `Problem`, `Retryable()`, and `errors.Is`/`errors.As` unwrapping.
+  - `*verifyme.Error` exposes `Status`, `Message`, `TraceID` (with `x-request-id` fallback), `RetryAfter`, `Problem`, `Retryable()` (429, 5xx and network failures only), and `errors.Is`/`errors.As` unwrapping.
 
 ## Installation
 
