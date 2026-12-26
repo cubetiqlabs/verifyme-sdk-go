@@ -5,6 +5,9 @@ import (
 	"net/http"
 )
 
+// defaultTotpPeriod is the code period in seconds that the API documents as its default.
+const defaultTotpPeriod = 30
+
 // OTPService manages TOTP secret generation and verification.
 type OTPService struct {
 	http *transport
@@ -22,6 +25,10 @@ func (o *OTPService) Generate(ctx context.Context, input GenerateTotpInput) (*Ge
 	}
 	input.Issuer = issuer
 	input.AccountName = accountName
+	if input.Period == 0 {
+		// Sent explicitly: the API falls back to 90 seconds, which Verify never accepts.
+		input.Period = defaultTotpPeriod
+	}
 
 	var out GeneratedTotp
 	if err := o.http.doJSON(ctx, http.MethodPost, "/api/v1/otp/generate", input, &out); err != nil {

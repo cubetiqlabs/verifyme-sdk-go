@@ -1,6 +1,7 @@
 package verifyme
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,8 +21,8 @@ var (
 	// ErrInvalidSignature indicates a webhook signature failed verification or expired.
 	ErrInvalidSignature = errors.New("verifyme: webhook signature is invalid or expired")
 
-	// ErrInvalidPayload indicates a webhook payload could not be decoded as JSON.
-	ErrInvalidPayload = errors.New("verifyme: webhook payload is not valid JSON")
+	// ErrInvalidPayload indicates a webhook payload is too large or could not be decoded as JSON.
+	ErrInvalidPayload = errors.New("verifyme: webhook payload is invalid")
 )
 
 // ProblemBody represents an RFC 9457 Problem Details error payload returned by Verifyme.
@@ -35,7 +36,7 @@ type ProblemBody struct {
 }
 
 // Error represents a structured error from the Verifyme API or SDK.
-// Status is 0 when the request never reached the API (validation, network, or timeout error).
+// Status is 0 when there is no HTTP response (validation, network, or timeout error).
 type Error struct {
 	Status     int
 	Message    string
@@ -74,12 +75,25 @@ func (e *Error) IsStatus(status int) bool {
 }
 
 // Retryable reports whether the failed operation is safe/appropriate to retry:
-// HTTP 429 (Too Many Requests), HTTP 5xx (Server Error), or Status == 0 (network/timeout).
+// HTTP 429 (Too Many Requests), HTTP 5xx (Server Error), or a network failure or timeout.
+// Invalid configuration, input or webhooks, and calls whose context was canceled, are not
+// retryable: the same call would fail again. After a timeout on Send the message may
+// already have been delivered.
 func (e *Error) Retryable() bool {
 	if e == nil {
 		return false
 	}
-	return e.Status == http.StatusTooManyRequests || e.Status >= 500 || e.Status == 0
+	if e.Status == 0 {
+		for _, permanent := range []error{
+			ErrInvalidConfig, ErrInvalidInput, ErrInvalidSignature, ErrInvalidPayload, context.Canceled,
+		} {
+			if errors.Is(e.Err, permanent) {
+				return false
+			}
+		}
+		return true
+	}
+	return e.Status == http.StatusTooManyRequests || e.Status >= 500
 }
 
 // AsError extracts a *Error from err using errors.As.
