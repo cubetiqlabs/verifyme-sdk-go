@@ -194,8 +194,8 @@ type GenerateTotpInput struct {
 	Secret     string `json:"secret,omitempty"`
 	SecretSize int    `json:"secret_size,omitempty"`
 
-	// Period is the code lifetime in seconds. Defaults to 30, the only period
-	// OTPService.Verify accepts.
+	// Period is the code lifetime in seconds. Defaults to 30. With any other value,
+	// pass the same one in VerifyTotpInput.Period.
 	Period int `json:"period,omitempty"`
 
 	// Digits is the code length (6 or 8). Defaults to 6, the only length
@@ -212,7 +212,13 @@ type GeneratedTotp struct {
 // VerifyTotpInput configures POST /api/v1/otp/verify.
 type VerifyTotpInput struct {
 	Secret string `json:"secret"`
-	Code   string `json:"code"`
+
+	// Code is the 6-digit code from the authenticator app.
+	Code string `json:"code"`
+
+	// Period is how many seconds each code lasts, at least 1. Defaults to 30. Set it when
+	// the secret was generated with another period: use the one in its otpauth:// URL.
+	Period int `json:"period,omitempty"`
 }
 
 // VerifiedTotp is returned by POST /api/v1/otp/verify.

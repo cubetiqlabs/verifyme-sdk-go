@@ -84,6 +84,19 @@ func main() {
 }
 ```
 
+## Authenticator Codes
+
+`OTP.Verify` checks codes at 30 seconds unless you set `Period`. It must match the `period` in the secret's `otpauth://` URL, so store it with the secret if you use more than one:
+
+```go
+// A secret enrolled at 90 seconds.
+result, err := client.OTP.Verify(ctx, verifyme.VerifyTotpInput{
+	Secret: secret,
+	Code:   code,
+	Period: 90,
+})
+```
+
 ## Webhook Verification
 
 ```go

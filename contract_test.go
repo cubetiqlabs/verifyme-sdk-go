@@ -154,6 +154,14 @@ func TestWireFormatMatchesSpec(t *testing.T) {
 			want: &verifyme.VerifiedTotp{Valid: true},
 		},
 		{
+			name: "verify TOTP with its own period", status: 200, response: `{"valid":true}`,
+			call: func(c *verifyme.Client) (any, error) {
+				return c.OTP.Verify(ctx, verifyme.VerifyTotpInput{Secret: "ABC", Code: "123456", Period: 90})
+			},
+			method: "POST", path: "/api/v1/otp/verify", body: `{"secret":"ABC","code":"123456","period":90}`,
+			want: &verifyme.VerifiedTotp{Valid: true},
+		},
+		{
 			name: "create bot auth", status: 201,
 			response: `{"state":"st","exp":1790000200,"link":"auth_st","qr_link":"https://v.example/genqr/st"}`,
 			call: func(c *verifyme.Client) (any, error) {
@@ -196,7 +204,7 @@ func TestWireFormatMatchesSpec(t *testing.T) {
 }
 
 // The API's own default is 90 seconds, but the spec promises 30 and /otp/verify
-// only accepts 30-second codes, so an omitted period must be sent as 30.
+// checks 30-second codes by default, so an omitted period must be sent as 30.
 func TestGenerateTotpSendsDocumentedPeriodWhenUnset(t *testing.T) {
 	client, got := stubAPI(t, 200, `{"secret":"ABC","url":"otpauth://totp/x"}`)
 	if _, err := client.OTP.Generate(context.Background(), verifyme.GenerateTotpInput{Issuer: "Acme", AccountName: "ada"}); err != nil {

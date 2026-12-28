@@ -26,7 +26,7 @@ func (o *OTPService) Generate(ctx context.Context, input GenerateTotpInput) (*Ge
 	input.Issuer = issuer
 	input.AccountName = accountName
 	if input.Period == 0 {
-		// Sent explicitly: the API falls back to 90 seconds, which Verify never accepts.
+		// Sent explicitly: the API falls back to 90 seconds, not the 30 that Verify checks by default.
 		input.Period = defaultTotpPeriod
 	}
 
